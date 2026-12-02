@@ -1,5 +1,5 @@
 import express, {Request, Response} from "express";
-
+import { iniciarGrpc } from "./grpc";
 const PORT = Number (process.env.PORT ?? 3002);
 const RETARDO_MS =Number(process.env.RETARDO_MS ?? 0);
 const stock = new Map<string, number>([
@@ -9,6 +9,7 @@ const stock = new Map<string, number>([
 ['Apple Watch', 5],
 ['AirPods', 5],
 ['MOUSE-USB', 40],
+['MARQUEZ-USB', 25],
 ]);
 const esperar =(ms:number) => new Promise<void>((r)=>setTimeout(r,ms));
 const app = express();
@@ -50,3 +51,4 @@ app.post("/stock/:sku/reservar", async (req: Request<{ sku: string }>, res: Resp
     stock.set(sku, restante);
     res.json({sku, reservado:cantidad, restante});
 });
+iniciarGrpc(stock, RETARDO_MS);

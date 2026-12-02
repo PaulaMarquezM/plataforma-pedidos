@@ -5,6 +5,8 @@ import { generarReporte, generarReporteEnHilo } from "./reporte";
 import { contarPrimosEnPool, estadoPool } from "./pool";
 import { Worker } from "node:worker_threads";
 import path from "node:path";
+import * as grpc from "@grpc/grpc-js";
+import { reservar, HTTP_DE, INVENTARIO_GRPC } from "./inventario-grpc";
 
 const PORT = Number(process.env.PORT ?? 3000);
 const INVENTARIO_URL = process.env.INVENTARIO_URL ?? 'http://localhost:3002';
@@ -97,48 +99,32 @@ app.get("/pedidos", async(req: Request, res: Response)=>{
 
 app.post("/pedidos", async(req: Request, res: Response)=>{
     const {sku, cantidad} = req.body ?? {};
-    if(typeof sku !== "string" || !Number.isInteger(cantidad) || cantidad <= 0){
-        res.status(400).json({error: "sku y cantidad son requeridos"});
+    // Solo se valida la forma del cuerpo; el stock lo comprueba Inventario en Reservar.
+    if(typeof sku !== "string" || !Number.isInteger(cantidad)){
+        res.status(400).json({error: "sku (texto) y cantidad (entero) son requeridos"});
         return;
     }
 
     const inicio = performance.now();
     try{
-        const r = await fetch(INVENTARIO_URL + "/stock/" + encodeURIComponent(sku) + "/reservar", { method: "POST",headers: { "Content-Type": "application/json" }, body: JSON.stringify({ cantidad }),signal: AbortSignal.timeout(TIMEOUT),});
-        if(r.status === 404){
-            res.status(404).json({error: "sku no encontrado en inventario "+ sku});
-        return;
-        }
-        if(r.status === 409){
-            const detalle = await r.json();
-            res.status(409).json(detalle);
-            return;
-        }
-        if(!r.ok){
-            res.status(502).json({error: "inventario respondió " + r.status});
-            return;
-        }
+        const reserva = await reservar(sku, cantidad, TIMEOUT);
         const pedido: Pedido = {
             id: randomUUID(),
             sku,
             cantidad,
             creadoEn: new Date().toISOString()
-
         };
         pedidos.push(pedido);
-        res.status(201).json(pedido);
+        res.status(201).json({...pedido, restante: reserva.restante});
     }catch(error){
-        const durancionMS = Math.round(performance.now() - inicio);
-        const e=error as Error & {cause?: {code?: string}};
-        const motivo =e.name === "TimeoutError"
-        ? "Inventario no respondio en "+ TIMEOUT + "ms"
-        : "no se pudo conectar con inventario "+ (e.cause?.code ?? e.message);
-        console.error("error al crear pedido", motivo)
-        res.status(503).json({error:"inventario no disponible", motivo, durancionMS});
-
+        const e = error as grpc.ServiceError;
+        const duracionMs = Math.round(performance.now() - inicio);
+        const status = HTTP_DE[e.code] ?? 502;
+        console.error("error al crear pedido", grpc.status[e.code], e.details);
+        res.status(status).json({error: e.details, grpc: grpc.status[e.code], duracionMs});
     }
 });
 
 app.listen(PORT,()=>{
-    console.log("pedidos en puerto "+ PORT+ " inventario en "+ INVENTARIO_URL + " timeout en "+ TIMEOUT + "ms");
+    console.log("pedidos en puerto "+ PORT+ " inventario HTTP en "+ INVENTARIO_URL + " gRPC en "+ INVENTARIO_GRPC + " timeout en "+ TIMEOUT + "ms");
 })
